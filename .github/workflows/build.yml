@@ -1,0 +1,56 @@
+name: Anime OpenWorld 3D CI
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run C11 open-world unit tests
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror core/world_core.c tests/test_world.c -lm -o test_world
+          ./test_world
+      - name: Verify pure native (zero browser/WebView)
+        run: |
+          python3 - << 'PY'
+          from pathlib import Path
+          kt = Path("app/src/main/java/com/animeworld/game/MainActivity.kt").read_text()
+          assert "WebView" not in kt
+          print("PURE_NATIVE_CHECK_PASSED")
+          PY
+
+  build-apk:
+    needs: test-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Detect or install Android NDK
+        id: ndk
+        run: |
+          if [ -d "$ANDROID_HOME/ndk" ] && [ -n "$(ls -A "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
+            NDK_VER="$(ls "$ANDROID_HOME/ndk" | sort -V | tail -n 1)"
+          else
+            NDK_VER="26.3.11579264"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VER"
+          fi
+          echo "ver=$NDK_VER" >> "$GITHUB_OUTPUT"
+      - name: Build Debug APK
+        run: gradle assembleDebug -PndkVer="${{ steps.ndk.outputs.ver }}" --no-daemon --stacktrace
+      - name: Print APK size
+        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-openworld-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
